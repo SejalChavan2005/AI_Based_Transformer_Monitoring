@@ -23,6 +23,8 @@ import {
   getTransformers,
   getElectricalReadings,
   getAlerts,
+  acknowledgeAlert,
+  resolveAlert,
 } from "./services/api";
 import "./App.css";
 
@@ -36,6 +38,9 @@ function App() {
   const [electricalError, setElectricalError] = useState("");
   const [alerts, setAlerts] = useState([]);
   const [alertsError, setAlertsError] = useState("");
+  const [alertActionError, setAlertActionError] = useState("");
+  const [processingAlertId, setProcessingAlertId] = useState(null);
+  const [activePage, setActivePage] = useState("Overview");
 
 
 const selectedElectrical = electricalReadings.find(
@@ -76,6 +81,46 @@ const fetchAlerts = async () => {
   }
 };
 
+const handleAcknowledge = async (id) => {
+  try {
+    setProcessingAlertId(id);
+    setAlertActionError("");
+
+    await acknowledgeAlert(id);
+    await fetchAlerts();
+  } catch (err) {
+    console.error("Acknowledge alert error:", err);
+    setAlertActionError(
+      err.response?.data?.error || "Unable to acknowledge alert."
+    );
+  } finally {
+    setProcessingAlertId(null);
+  }
+};
+
+const handleResolve = async (id) => {
+  const resolutionNote = window.prompt(
+    "Enter a resolution note (optional):"
+  );
+
+  if (resolutionNote === null) return;
+
+  try {
+    setProcessingAlertId(id);
+    setAlertActionError("");
+
+    await resolveAlert(id, resolutionNote);
+    await fetchAlerts();
+  } catch (err) {
+    console.error("Resolve alert error:", err);
+    setAlertActionError(
+      err.response?.data?.error || "Unable to resolve alert."
+    );
+  } finally {
+    setProcessingAlertId(null);
+  }
+};
+
 const fetchElectricalReadings = async () => {
   try {
     const data = await getElectricalReadings();
@@ -108,6 +153,7 @@ const handleUpdate = () => {
   socket.on("rul-updated", handleUpdate);
   socket.on("electrical-updated", handleUpdate);
   socket.on("alert-created", fetchAlerts);
+  socket.on("alert-updated", fetchAlerts);
 
   socket.on("connect", () => {
     console.log("Live monitoring connected:", socket.id);
@@ -122,6 +168,7 @@ const handleUpdate = () => {
     socket.off("rul-updated", handleUpdate);
     socket.off("electrical-updated", handleUpdate);
     socket.off("alert-created", fetchAlerts);
+    socket.off("alert-updated", fetchAlerts);
     socket.disconnect();
   };
 }, []);
@@ -157,25 +204,37 @@ const handleUpdate = () => {
 
         <div className="nav-label">MAIN MENU</div>
 
-        <div className="nav-item active">
-          <Activity size={19} />
-          <span>Overview</span>
-        </div>
+<div
+  className={`nav-item ${activePage === "Overview" ? "active" : ""}`}
+  onClick={() => setActivePage("Overview")}
+>
+  <Activity size={19} />
+  <span>Overview</span>
+</div>
 
-        <div className="nav-item">
-          <Server size={19} />
-          <span>Transformers</span>
-        </div>
+<div
+  className={`nav-item ${activePage === "Transformers" ? "active" : ""}`}
+  onClick={() => setActivePage("Transformers")}
+>
+  <Server size={19} />
+  <span>Transformers</span>
+</div>
 
-        <div className="nav-item">
-          <Layers size={19} />
-          <span>Clusters</span>
-        </div>
+<div
+  className={`nav-item ${activePage === "Clusters" ? "active" : ""}`}
+  onClick={() => setActivePage("Clusters")}
+>
+  <Layers size={19} />
+  <span>Clusters</span>
+</div>
 
-        <div className="nav-item">
-          <AlertTriangle size={19} />
-          <span>Alerts</span>
-        </div>
+<div
+  className={`nav-item ${activePage === "Alerts" ? "active" : ""}`}
+  onClick={() => setActivePage("Alerts")}
+>
+  <AlertTriangle size={19} />
+  <span>Alerts</span>
+</div>
 
         <div className="sidebar-bottom">
           <div className="system-indicator"></div>
@@ -401,6 +460,10 @@ const handleUpdate = () => {
     </div>
 
   </div>
+  
+  {alertActionError && (
+  <p className="alerts-message error-message">{alertActionError}</p>
+)}
 
   {/* Recent alerts table */}
   <div className="alerts-table-container">
@@ -438,6 +501,8 @@ const handleUpdate = () => {
               <th>Type</th>
               <th>Severity</th>
               <th>Time</th>
+              <th>Lifecycle</th>
+              <th>Actions</th>
             </tr>
           </thead>
 
@@ -457,6 +522,37 @@ const handleUpdate = () => {
                     {alert.status}
                   </span>
                 </td>
+                <td>
+  <span
+    className={`lifecycle-badge ${(alert.lifecycle_status || "OPEN").toLowerCase()}`}
+  >
+    {alert.lifecycle_status || "OPEN"}
+  </span>
+</td>
+
+<td>
+  <div className="alert-actions">
+    {alert.lifecycle_status === "OPEN" && (
+      <button
+        className="alert-action-button acknowledge-button"
+        onClick={() => handleAcknowledge(alert.id)}
+        disabled={processingAlertId === alert.id}
+      >
+        {processingAlertId === alert.id ? "Processing..." : "Acknowledge"}
+      </button>
+    )}
+
+    {["OPEN", "ACKNOWLEDGED"].includes(alert.lifecycle_status || "OPEN") && (
+      <button
+        className="alert-action-button resolve-button"
+        onClick={() => handleResolve(alert.id)}
+        disabled={processingAlertId === alert.id}
+      >
+        Resolve
+      </button>
+    )}
+  </div>
+</td>
                 <td>
                   {new Date(alert.created_at).toLocaleString()}
                 </td>

@@ -36,3 +36,14 @@ export const getAlerts = async () => {
 };
 
 export default API;
+export const acknowledgeAlert = async (id) => {
+  const response = await API.patch(`/alerts/${id}/acknowledge`);
+  return response.data;
+};
+
+export const resolveAlert = async (id, resolution_note = "") => {
+  const response = await API.patch(`/alerts/${id}/resolve`, {
+    resolution_note,
+  });
+  return response.data;
+};

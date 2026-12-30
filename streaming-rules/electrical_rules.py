@@ -1,8 +1,15 @@
 
 def evaluate_reading(reading, thresholds):
     """
-    Compare electrical measurements against configured limits.
-    Returns alerts for breached thresholds.
+    Evaluate electrical readings against configured thresholds.
+
+    Each parameter can have:
+    - warning_min
+    - warning_max
+    - critical_min
+    - critical_max
+
+    Returns a list of detected alerts.
     """
 
     alerts = []
@@ -17,27 +24,44 @@ def evaluate_reading(reading, thresholds):
         if value is None:
             continue
 
-        if value > limits["max"]:
-            alerts.append({
-                "transformer_id": transformer_id,
-                "cluster_id": cluster_id,
-                "parameter": parameter,
-                "value": value,
-                "limit": limits["max"],
-                "alert_type": "HIGH",
-                "status": "CRITICAL"
-            })
+        try:
+            value = float(value)
+        except (TypeError, ValueError):
+            continue
 
-        elif value < limits["min"]:
-            alerts.append({
-                "transformer_id": transformer_id,
-                "cluster_id": cluster_id,
-                "parameter": parameter,
-                "value": value,
-                "limit": limits["min"],
-                "alert_type": "LOW",
-                "status": "CRITICAL"
-            })
+        # Critical boundaries take priority
+        if "critical_max" in limits and value > limits["critical_max"]:
+            level = "CRITICAL"
+            alert_type = "HIGH"
+            limit = limits["critical_max"]
+
+        elif "critical_min" in limits and value < limits["critical_min"]:
+            level = "CRITICAL"
+            alert_type = "LOW"
+            limit = limits["critical_min"]
+
+        elif "warning_max" in limits and value > limits["warning_max"]:
+            level = "WARNING"
+            alert_type = "HIGH"
+            limit = limits["warning_max"]
+
+        elif "warning_min" in limits and value < limits["warning_min"]:
+            level = "WARNING"
+            alert_type = "LOW"
+            limit = limits["warning_min"]
+
+        else:
+            continue
+
+        alerts.append({
+            "transformer_id": transformer_id,
+            "cluster_id": cluster_id,
+            "parameter": parameter,
+            "value": value,
+            "limit": limit,
+            "alert_type": alert_type,
+            "status": level
+        })
 
     return alerts
 
@@ -55,7 +79,7 @@ def get_transformer_status(alerts, thresholds_configured=True):
     if any(alert["status"] == "CRITICAL" for alert in alerts):
         return "CRITICAL"
 
-    if alerts:
+    if any(alert["status"] == "WARNING" for alert in alerts):
         return "WARNING"
 
     return "NORMAL"

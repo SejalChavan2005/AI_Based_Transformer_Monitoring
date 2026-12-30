@@ -1,4 +1,3 @@
-
 import json
 import time
 from datetime import datetime, timezone
@@ -14,6 +13,7 @@ producer = KafkaProducer(
 
 print("Starting electrical simulation...")
 print("Transformers: 15 | Clusters: 3")
+print("Demo sequence: NORMAL -> WARNING -> CRITICAL")
 
 try:
     for round_no in range(1, TOTAL_ROUNDS + 1):
@@ -24,6 +24,13 @@ try:
 
             transformer_id = f"T{number:03d}"
             cluster_id = f"C{((number - 1) // 5) + 1}"
+
+            # Emit T001's warning and critical events only once.
+            # Skipping its intermediate rounds preserves the displayed status.
+            if transformer_id == "T001" and round_no in [
+                5, 6, 7, 9, 10, 11, 12
+            ]:
+                continue
 
             reading = {
                 "transformer_id": transformer_id,
@@ -43,6 +50,15 @@ try:
                 "WTI": 75 + number * 0.2,
                 "ATI": 30 + number * 0.1
             }
+
+            # Controlled abnormal scenarios for T001
+            if transformer_id == "T001" and round_no == 4:
+                reading["OTI"] = 85
+                print(">>> T001 WARNING scenario: OTI = 85")
+
+            elif transformer_id == "T001" and round_no == 8:
+                reading["OTI"] = 95
+                print(">>> T001 CRITICAL scenario: OTI = 95")
 
             metadata = producer.send(
                 "electrical-readings",

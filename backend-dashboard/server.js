@@ -307,7 +307,7 @@ app.post("/api/electrical-reading", async (req, res) => {
 app.get("/api/alerts", async (req, res) => {
     try {
         const result = await pool.query(`
-            SELECT
+                        SELECT
                 id,
                 transformer_id,
                 cluster_id,
@@ -316,6 +316,10 @@ app.get("/api/alerts", async (req, res) => {
                 threshold_value,
                 alert_type,
                 status,
+                lifecycle_status,
+                acknowledged_at,
+                resolved_at,
+                resolution_note,
                 created_at
             FROM alerts
             ORDER BY created_at DESC
@@ -370,6 +374,122 @@ app.get("/api/electrical-readings", async (req, res) => {
 
     } catch (error) {
         console.error("Electrical readings retrieval error:", error.message);
+        res.status(500).json({ error: error.message });
+    }
+});
+
+
+// Acknowledge an open alert
+app.patch("/api/alerts/:id/acknowledge", async (req, res) => {
+    const { id } = req.params;
+
+    if (!/^\d+$/.test(id) || BigInt(id) <= 0n) {
+        return res.status(400).json({ error: "Invalid alert ID" });
+    }
+
+    try {
+        const result = await pool.query(
+            `UPDATE alerts
+             SET lifecycle_status = 'ACKNOWLEDGED',
+                 acknowledged_at = CURRENT_TIMESTAMP
+             WHERE id = $1
+               AND lifecycle_status = 'OPEN'
+             RETURNING *`,
+            [id]
+        );
+
+        if (result.rows.length === 0) {
+            const existing = await pool.query(
+                "SELECT lifecycle_status FROM alerts WHERE id = $1",
+                [id]
+            );
+
+            if (existing.rows.length === 0) {
+                return res.status(404).json({
+                    error: "Alert not found"
+                });
+            }
+
+            return res.status(409).json({
+                error: `Alert cannot be acknowledged. Current status: ${existing.rows[0].lifecycle_status}`
+            });
+        }
+
+        const updatedAlert = result.rows[0];
+
+        io.emit("alert-updated", updatedAlert);
+
+        res.json({
+            message: "Alert acknowledged successfully",
+            alert: updatedAlert
+        });
+
+    } catch (error) {
+        console.error("Alert acknowledgement error:", error.message);
+        res.status(500).json({ error: error.message });
+    }
+});
+
+
+// Resolve an open or acknowledged alert
+app.patch("/api/alerts/:id/resolve", async (req, res) => {
+    const { id } = req.params;
+    const { resolution_note } = req.body || {};
+
+    if (!/^\d+$/.test(id) || BigInt(id) <= 0n) {
+        return res.status(400).json({ error: "Invalid alert ID" });
+    }
+
+    if (
+        resolution_note !== undefined &&
+        (typeof resolution_note !== "string" ||
+         resolution_note.length > 1000)
+    ) {
+        return res.status(400).json({
+            error: "Resolution note must be a string of at most 1000 characters"
+        });
+    }
+
+    try {
+        const result = await pool.query(
+            `UPDATE alerts
+             SET lifecycle_status = 'RESOLVED',
+                 resolved_at = CURRENT_TIMESTAMP,
+                 resolution_note = $2
+             WHERE id = $1
+               AND lifecycle_status IN ('OPEN', 'ACKNOWLEDGED')
+             RETURNING *`,
+            [id, resolution_note?.trim() || null]
+        );
+
+        if (result.rows.length === 0) {
+            const existing = await pool.query(
+                "SELECT lifecycle_status FROM alerts WHERE id = $1",
+                [id]
+            );
+
+            if (existing.rows.length === 0) {
+                return res.status(404).json({
+                    error: "Alert not found"
+                });
+            }
+
+            return res.status(409).json({
+                error: `Alert cannot be resolved. Current status: ${existing.rows[0].lifecycle_status}`
+            });
+        }
+
+        const updatedAlert = result.rows[0];
+
+        io.emit("alert-updated", updatedAlert);
+
+        res.json({
+            message: "Alert resolved successfully",
+            alert: updatedAlert
+        });
+
+    } catch (error) {
+        console.error("Alert resolution error:", error.message);
         res.status(500).json({ error: error.message });
     }
 });

@@ -4,14 +4,17 @@ import requests
 from kafka import KafkaConsumer
 
 from electrical_rules import evaluate_reading, get_transformer_status
+from electrical_thresholds import THRESHOLDS, CONFIG_PROFILE
 
 
 BACKEND_API = "http://127.0.0.1:5000/api/electrical-reading"
 
-# Thresholds are intentionally empty until equipment specifications,
-# sensor units and applicable limits have been validated.
-THRESHOLDS = {}
-
+def safe_json_deserializer(value):
+    try:
+        return json.loads(value.decode("utf-8"))
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        print("WARNING: Invalid Kafka message skipped.")
+        return None
 
 consumer = KafkaConsumer(
     "electrical-readings",
@@ -19,12 +22,13 @@ consumer = KafkaConsumer(
     auto_offset_reset="latest",
     enable_auto_commit=True,
     group_id="electrical-monitoring-group",
-    value_deserializer=lambda value: json.loads(value.decode("utf-8"))
+    value_deserializer=safe_json_deserializer
 )
 
 
 print("Electrical monitoring system started...")
 print("Kafka -> Electrical Rules -> Backend -> PostgreSQL")
+print("Threshold profile:", CONFIG_PROFILE)
 print("Threshold configuration:", "NOT CONFIGURED" if not THRESHOLDS else "ACTIVE")
 print("Waiting for transformer readings...")
 
@@ -33,6 +37,10 @@ try:
     for message in consumer:
 
         reading = message.value
+
+        if not isinstance(reading, dict):
+           print("Skipping invalid or empty Kafka message.")
+           continue
 
         transformer_id = reading.get("transformer_id")
         cluster_id = reading.get("cluster_id")
