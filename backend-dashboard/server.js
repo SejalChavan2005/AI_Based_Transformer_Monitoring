@@ -5,6 +5,9 @@ const http = require("http");
 const { Pool } = require("pg");
 const axios = require("axios");
 const { Server } = require("socket.io");
+const { spawn } = require("child_process");
+const path = require("path");
+const fs = require("fs");
 require("dotenv").config();
 
 const app = express();
@@ -26,6 +29,134 @@ const pool = new Pool({
     database: process.env.DB_NAME,
     user: process.env.DB_USER,
     password: process.env.DB_PASSWORD
+});
+
+// ---------------- LIVE SIMULATION CONTROLLER ----------------
+
+let simulatorProcess = null;
+
+const SIMULATOR_DIR = path.join(
+    __dirname,
+    "..",
+    "streaming-rules"
+);
+
+const PYTHON_EXECUTABLE = path.join(
+    SIMULATOR_DIR,
+    ".venv",
+    "Scripts",
+    "python.exe"
+);
+
+// ---------------- SIMULATION CONTROL APIs ----------------
+
+// Check simulation status
+app.get("/api/simulation/status", (req, res) => {
+
+    const running =
+        simulatorProcess !== null &&
+        simulatorProcess.exitCode === null;
+
+    res.json({
+        running
+    });
+});
+
+
+// Start live simulation
+app.post("/api/simulation/start", (req, res) => {
+
+    if (
+        simulatorProcess &&
+        simulatorProcess.exitCode === null
+    ) {
+        return res.status(409).json({
+            message: "Simulation is already running"
+        });
+    }
+
+    const simulatorPath = path.join(
+        SIMULATOR_DIR,
+        "live_simulator.py"
+    );
+
+    if (!fs.existsSync(PYTHON_EXECUTABLE)) {
+        return res.status(500).json({
+            error: "Python virtual environment not found",
+            path: PYTHON_EXECUTABLE
+        });
+    }
+
+    if (!fs.existsSync(simulatorPath)) {
+        return res.status(500).json({
+            error: "Live simulator file not found"
+        });
+    }
+
+    const child = spawn(
+        PYTHON_EXECUTABLE,
+        ["-u", "live_simulator.py"],
+        {
+            cwd: SIMULATOR_DIR,
+            windowsHide: true,
+            stdio: ["ignore", "pipe", "pipe"]
+        }
+    );
+
+    simulatorProcess = child;
+
+    child.stdout.on("data", (data) => {
+        console.log("[SIMULATOR]", data.toString().trim());
+    });
+
+    child.stderr.on("data", (data) => {
+        console.error("[SIMULATOR ERROR]", data.toString().trim());
+    });
+
+    child.on("error", (error) => {
+        console.error("Simulator process error:", error.message);
+
+        if (simulatorProcess === child) {
+            simulatorProcess = null;
+        }
+    });
+
+    child.on("exit", (code, signal) => {
+        console.log(
+            `Simulator exited. Code: ${code}, Signal: ${signal}`
+        );
+
+        if (simulatorProcess === child) {
+            simulatorProcess = null;
+        }
+    });
+
+    res.status(202).json({
+        message: "Live simulation started",
+        running: true
+    });
+});
+
+
+// Stop live simulation
+app.post("/api/simulation/stop", (req, res) => {
+
+    if (
+        !simulatorProcess ||
+        simulatorProcess.exitCode !== null
+    ) {
+        return res.json({
+            message: "Simulation is already stopped",
+            running: false
+        });
+    }
+
+    simulatorProcess.kill("SIGINT");
+
+    res.json({
+        message: "Simulation stop signal sent",
+        running: true
+    });
 });
 
 // Health check
@@ -303,11 +434,12 @@ app.post("/api/electrical-reading", async (req, res) => {
 });
 
 
-// Get recent electrical alerts
+
+// Get active electrical alerts
 app.get("/api/alerts", async (req, res) => {
     try {
         const result = await pool.query(`
-                        SELECT
+            SELECT
                 id,
                 transformer_id,
                 cluster_id,
@@ -322,6 +454,7 @@ app.get("/api/alerts", async (req, res) => {
                 resolution_note,
                 created_at
             FROM alerts
+            WHERE lifecycle_status != 'RESOLVED'
             ORDER BY created_at DESC
             LIMIT 100
         `);
@@ -339,7 +472,6 @@ app.get("/api/alerts", async (req, res) => {
         });
     }
 });
-
 
 // Get latest electrical reading for every transformer
 app.get("/api/electrical-readings", async (req, res) => {

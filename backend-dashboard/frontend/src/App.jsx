@@ -25,7 +25,11 @@ import {
   getAlerts,
   acknowledgeAlert,
   resolveAlert,
+  getSimulationStatus,
+  startSimulation,
+  stopSimulation,
 } from "./services/api";
+
 import "./App.css";
 
 function App() {
@@ -41,6 +45,9 @@ function App() {
   const [alertActionError, setAlertActionError] = useState("");
   const [processingAlertId, setProcessingAlertId] = useState(null);
   const [activePage, setActivePage] = useState("Overview");
+  const [simulationRunning, setSimulationRunning] = useState(false);
+  const [simulationLoading, setSimulationLoading] = useState(true);
+  const [simulationError, setSimulationError] = useState("");
 
 
 const selectedElectrical = electricalReadings.find(
@@ -132,7 +139,64 @@ const fetchElectricalReadings = async () => {
   }
 };
 
-  
+const fetchSimulationStatus = async () => {
+  try {
+    const data = await getSimulationStatus();
+    setSimulationRunning(data.running);
+    setSimulationError("");
+  } catch (err) {
+    console.error("Simulation status error:", err);
+    setSimulationError("Unable to fetch simulation status.");
+  } finally {
+    setSimulationLoading(false);
+  }
+};
+
+const handleSimulationToggle = async () => {
+  try {
+    setSimulationLoading(true);
+    setSimulationError("");
+
+    if (simulationRunning) {
+      await stopSimulation();
+
+      // Wait until the Python process actually stops.
+      let stopped = false;
+
+      for (let i = 0; i < 10; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 500));
+
+        const data = await getSimulationStatus();
+
+        if (!data.running) {
+          stopped = true;
+          break;
+        }
+      }
+
+      if (!stopped) {
+        throw new Error("Simulator did not stop. Please check the backend.");
+      }
+
+      setSimulationRunning(false);
+    } else {
+      await startSimulation();
+      setSimulationRunning(true);
+    }
+  } catch (err) {
+    console.error("Simulation control error:", err);
+    setSimulationError(
+      err.response?.data?.error ||
+      err.message ||
+      "Unable to control simulation."
+    );
+
+    await fetchSimulationStatus();
+  } finally {
+    setSimulationLoading(false);
+  }
+};  
+
 useEffect(() => {
   // Load initial dashboard data
   fetchTransformers();
@@ -173,6 +237,9 @@ const handleUpdate = () => {
   };
 }, []);
 
+useEffect(() => {
+  fetchSimulationStatus();
+}, []);
 
   const clusters = ["C1", "C2", "C3"];
 
@@ -255,13 +322,33 @@ const handleUpdate = () => {
             </p>
           </div>
 
-          <button className="refresh-button" onClick={fetchTransformers}>
-            <RefreshCw size={16} />
-            Refresh data
-          </button>
+          <button
+  className={`refresh-button ${simulationRunning ? "simulation-active" : ""}`}
+  onClick={handleSimulationToggle}
+  disabled={simulationLoading}
+>
+  {simulationLoading ? (
+    <>
+      <RefreshCw size={16} className="spin" />
+      Checking...
+    </>
+  ) : simulationRunning ? (
+    <>
+      <span className="live-dot"></span>
+      Stop Simulation
+    </>
+  ) : (
+    <>
+      <Activity size={16} />
+      Start Simulation
+    </>
+  )}
+</button>
         </header>
 
-        
+        {simulationError && (
+  <div className="error-message">{simulationError}</div>
+)}
 
         {error && <div className="error-message">{error}</div>}
 

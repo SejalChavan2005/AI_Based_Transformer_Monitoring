@@ -47,3 +47,19 @@ export const resolveAlert = async (id, resolution_note = "") => {
   });
   return response.data;
 };
+// LIVE SIMULATION CONTROL
+
+export const getSimulationStatus = async () => {
+  const response = await API.get("/simulation/status");
+  return response.data;
+};
+
+export const startSimulation = async () => {
+  const response = await API.post("/simulation/start");
+  return response.data;
+};
+
+export const stopSimulation = async () => {
+  const response = await API.post("/simulation/stop");
+  return response.data;
+};
